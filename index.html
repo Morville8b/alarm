@@ -37,6 +37,11 @@
   textarea { min-height:110px; }
   .raekke { display:grid; grid-template-columns: 1fr 1fr; gap:12px; }
   .ok { color:#1d7a46; font-weight:600; } .fejl { color:#9b1c1c; font-weight:600; }
+  .liste { display:flex; flex-direction:column; gap:8px; }
+  a.sag { display:block; border:1px solid var(--kant); border-radius:10px; padding:12px 14px; color:var(--tekst); text-decoration:none; }
+  a.sag:hover { border-color:var(--blaa); background:#f7fbfd; }
+  .sagtop { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:2px; }
+  .sagtop .chip { font-size:13px; padding:1px 8px; } .chip.ny { background:#dff3ea; color:#1d7a46; }
   @media (max-width:640px){ .raekke{grid-template-columns:1fr;} .kort{padding:16px;} }
 </style>
 </head>
@@ -51,8 +56,12 @@
 const SUPABASE_URL = "https://akauavrbwmrgkuroelsr.supabase.co";
 const ANON = "sb_publishable_Ze8L46sWH-cF0NQLals8lA_hgM0efY2";
 
-const p = new URLSearchParams(location.hash.slice(1));
-const KODE = p.get("a"), NOEGLE = p.get("k"), T = p.get("t") || "", NAVN0 = p.get("n") || "";
+let p, KODE, NOEGLE, T, NAVN0, OKODE, ONOEGLE;
+function laesHash() {
+  p = new URLSearchParams(location.hash.slice(1));
+  KODE = p.get("a"); NOEGLE = p.get("k"); T = p.get("t") || ""; NAVN0 = p.get("n") || "";
+  OKODE = p.get("o"); ONOEGLE = p.get("ok"); NOEGLE_OBJ = null;
+}
 const el = (h) => { const d = document.createElement("div"); d.innerHTML = h; return d.firstElementChild; };
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const b64d = (s) => { s = s.replace(/-/g, "+").replace(/_/g, "/"); while (s.length % 4) s += "="; return Uint8Array.from(atob(s), c => c.charCodeAt(0)); };
@@ -61,6 +70,7 @@ const dk = (v, d = 0) => v == null ? "–" : Number(v).toLocaleString("da-DK", {
 const tid = (s) => { if (!s) return ""; const t = new Date(s); return isNaN(t) ? String(s).replace("T", " ") : t.toLocaleString("da-DK", { dateStyle: "short", timeStyle: "short" }); };
 
 let NOEGLE_OBJ = null;
+laesHash();
 async function noegle() {
   if (!NOEGLE_OBJ) NOEGLE_OBJ = await crypto.subtle.importKey("raw", b64d(NOEGLE), "AES-GCM", false, ["encrypt", "decrypt"]);
   return NOEGLE_OBJ;
@@ -115,6 +125,7 @@ async function vis() {
   let a;
   try { a = await dekrypter(r.data, r.iv); }
   catch (e) { boks.innerHTML = `<p class="fejl">Linket passer ikke til alarmen (nøglen mangler eller er ændret).</p>`; return; }
+  if (a.type === "oversigt") { visOversigt(boks, a); return; }
   document.title = `${a.titel} – ${a.lokation}`;
   const kom = [];
   for (const k of r.kommentarer || []) {
@@ -124,7 +135,8 @@ async function vis() {
       ${k.status ? `<span class="status"> · ${esc(k.status)}</span>` : ""}<div>${esc(d.note || "")}</div></div>`);
   }
   const alvor = (a.alvor || "middel").toLowerCase();
-  boks.innerHTML = `
+  const tilbage = OKODE ? `<p style="margin:0 0 12px"><a href="#a=${encodeURIComponent(OKODE)}&k=${encodeURIComponent(ONOEGLE)}&t=${encodeURIComponent(T)}&n=${encodeURIComponent(NAVN0)}">← Tilbage til alle alarmer</a></p>` : "";
+  boks.innerHTML = tilbage + `
     <div class="hoved"><h1>${esc(a.titel)}</h1>
       <span class="chip ${alvor === "høj" ? "hoej" : alvor === "lav" ? "lav" : ""}">${esc(alvor)}</span>
       ${a.kr_aar ? `<span class="chip">≈ ${dk(Math.round(a.kr_aar / 100) * 100)} kr./år</span>` : ""}</div>
@@ -149,6 +161,24 @@ async function vis() {
   document.getElementById("send").onclick = send;
 }
 
+function visOversigt(boks, o) {
+  document.title = "Energianalyse – alarmer";
+  const ny = o.sager.filter(s => s.ny).length;
+  const raekke = (s) => {
+    const h = `#a=${encodeURIComponent(s.a)}&k=${encodeURIComponent(s.k)}&t=${encodeURIComponent(T)}&n=${encodeURIComponent(NAVN0)}&o=${encodeURIComponent(KODE)}&ok=${encodeURIComponent(NOEGLE)}`;
+    const al = (s.alvor || "middel").toLowerCase();
+    return `<a class="sag" href="${h}">
+      <div class="sagtop"><b>${esc(s.titel)}</b>
+        <span class="chip ${al === "høj" ? "hoej" : al === "lav" ? "lav" : ""}">${esc(al)}</span>
+        ${s.kr_aar ? `<span class="chip">≈ ${dk(Math.round(s.kr_aar / 100) * 100)} kr./år</span>` : ""}
+        ${s.ny ? `<span class="chip ny">ny</span>` : ""}</div>
+      <div class="lille"><b>${esc(s.kunde)}</b> · ${esc(s.lokation)} · ${esc((s.oprettet || "").replace("T", " "))} · ${esc(s.status)}</div></a>`;
+  };
+  boks.innerHTML = `<div class="hoved"><h1>Alarmer</h1></div>
+    <div class="meta">${o.sager.length} åbne alarmer${ny ? ` · ${ny} nye` : ""} · lavet ${esc(o.lavet)}</div>
+    <div class="liste">${o.sager.map(raekke).join("")}</div>`;
+}
+
 async function send() {
   const knap = document.getElementById("send"), svar = document.getElementById("svar");
   const navn = document.getElementById("navn").value.trim(), note = document.getElementById("note").value.trim();
@@ -166,6 +196,7 @@ async function send() {
     knap.disabled = false;
   }
 }
+window.addEventListener("hashchange", () => { laesHash(); window.scrollTo(0, 0); vis(); });
 vis();
 </script>
 </body>
