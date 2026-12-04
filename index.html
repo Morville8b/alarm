@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<title>Energianalyse – alarm</title>
+<style>
+  :root { --blaa:#006390; --groen:#34E0A1; --tekst:#1d2430; --graa:#6b7380; --kant:#d9dde3; --bg:#f4f6f8; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--tekst); font:16px/1.5 "Source Sans Pro","Segoe UI",Arial,sans-serif; }
+  main { max-width:980px; margin:24px auto; padding:0 16px; }
+  .top { display:flex; align-items:center; gap:8px; font-weight:700; font-size:20px; margin-bottom:14px; }
+  .kort { background:#fff; border:1px solid var(--kant); border-radius:12px; padding:24px; }
+  .hoved { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
+  h1 { font-size:22px; margin:0; }
+  .chip { border-radius:8px; padding:3px 12px; font-weight:700; font-size:15px; background:#fbeee2; color:#8a4b12; }
+  .chip.hoej { background:#fbe3e3; color:#9b1c1c; } .chip.lav { background:#e7f0f7; color:#245; }
+  .meta { color:var(--graa); margin:6px 0 16px; } .meta b { color:var(--tekst); }
+  .tekst { font-size:17px; white-space:pre-line; }
+  .knapper { display:flex; flex-wrap:wrap; gap:10px; margin:16px 0; }
+  a.knap, button { display:inline-block; border:1px solid var(--kant); border-radius:10px; background:#fff; color:var(--tekst);
+     padding:10px 18px; font:inherit; text-decoration:none; cursor:pointer; }
+  button.primaer { background:var(--blaa); color:#fff; border-color:var(--blaa); }
+  button:disabled { opacity:.5; cursor:default; }
+  .lille { color:var(--graa); font-size:14px; }
+  .graf { margin:18px 0 6px; overflow-x:auto; }
+  .legende { display:flex; gap:16px; color:var(--graa); font-size:14px; margin-bottom:4px; }
+  .legende i { display:inline-block; width:12px; height:12px; margin-right:6px; vertical-align:-1px; }
+  section { margin-top:22px; border-top:1px solid var(--kant); padding-top:16px; }
+  h2 { font-size:17px; margin:0 0 10px; }
+  .kom { border-left:3px solid var(--kant); padding:4px 0 4px 12px; margin:8px 0; }
+  .kom .hvem { font-weight:700; } .kom .status { color:var(--blaa); font-weight:600; }
+  label { display:block; font-weight:600; margin:10px 0 4px; }
+  select, textarea, input { width:100%; font:inherit; padding:9px 10px; border:1px solid var(--kant); border-radius:8px; background:#fff; }
+  textarea { min-height:110px; }
+  .raekke { display:grid; grid-template-columns: 1fr 1fr; gap:12px; }
+  .ok { color:#1d7a46; font-weight:600; } .fejl { color:#9b1c1c; font-weight:600; }
+  @media (max-width:640px){ .raekke{grid-template-columns:1fr;} .kort{padding:16px;} }
+</style>
+</head>
+<body>
+<main>
+  <div class="top">⚡ Energianalyse</div>
+  <div class="kort" id="kort"><p class="lille">Henter alarmen …</p></div>
+  <p class="lille" style="margin-top:14px">Siden viser kun alarmen fra dit link. Nøglen til at låse den op står i linket og forlader aldrig din browser.</p>
+</main>
+<script>
+"use strict";
+const SUPABASE_URL = "https://akauavrbwmrgkuroelsr.supabase.co";
+const ANON = "sb_publishable_Ze8L46...HELE_NØGLEN";
+
+const p = new URLSearchParams(location.hash.slice(1));
+const KODE = p.get("a"), NOEGLE = p.get("k"), T = p.get("t") || "", NAVN0 = p.get("n") || "";
+const el = (h) => { const d = document.createElement("div"); d.innerHTML = h; return d.firstElementChild; };
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const b64d = (s) => { s = s.replace(/-/g, "+").replace(/_/g, "/"); while (s.length % 4) s += "="; return Uint8Array.from(atob(s), c => c.charCodeAt(0)); };
+const b64e = (u) => btoa(String.fromCharCode(...new Uint8Array(u))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const dk = (v, d = 0) => v == null ? "–" : Number(v).toLocaleString("da-DK", { minimumFractionDigits: d, maximumFractionDigits: d });
+const tid = (s) => { if (!s) return ""; const t = new Date(s); return isNaN(t) ? String(s).replace("T", " ") : t.toLocaleString("da-DK", { dateStyle: "short", timeStyle: "short" }); };
+
+let NOEGLE_OBJ = null;
+async function noegle() {
+  if (!NOEGLE_OBJ) NOEGLE_OBJ = await crypto.subtle.importKey("raw", b64d(NOEGLE), "AES-GCM", false, ["encrypt", "decrypt"]);
+  return NOEGLE_OBJ;
+}
+async function dekrypter(data, iv) {
+  const b = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64d(iv) }, await noegle(), b64d(data));
+  return JSON.parse(new TextDecoder().decode(b));
+}
+async function krypter(obj) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const b = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await noegle(), new TextEncoder().encode(JSON.stringify(obj)));
+  return { data: b64e(b), iv: b64e(iv) };
+}
+async function rpc(fn, args) {
+  const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fn}`, { method: "POST",
+    headers: ANON.startsWith("sb_") ? { apikey: ANON, "Content-Type": "application/json" }
+                                   : { apikey: ANON, Authorization: `Bearer ${ANON}`, "Content-Type": "application/json" }, body: JSON.stringify(args) });
+  if (!r.ok) throw new Error(`Serveren svarede ${r.status}`);
+  return r.json();
+}
+
+function graf(g) {
+  if (!g || !g.datoer || !g.datoer.length) return "";
+  const n = g.datoer.length, W = 880, H = 200, ml = 46, mb = 26, mt = 8, bw = (W - ml) / n;
+  const alle = g.i_aar.concat(g.sidste_aar).filter(v => v != null);
+  const maks = Math.max(1, ...alle);
+  const trin = [1, 2, 2.5, 5, 10].map(f => f * Math.pow(10, Math.floor(Math.log10(maks / 4)))).find(s => maks / s <= 5);
+  const top = Math.ceil(maks / trin) * trin, y = v => mt + (H - mt - mb) * (1 - v / top);
+  let s = `<svg viewBox="0 0 ${W} ${H}" width="100%" style="min-width:560px" role="img" aria-label="${esc(g.titel)}">`;
+  for (let v = 0; v <= top + 1e-9; v += trin)
+    s += `<line x1="${ml}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="#e6e9ee"/><text x="${ml - 6}" y="${y(v) + 4}" font-size="11" text-anchor="end" fill="#6b7380">${dk(v)}</text>`;
+  g.datoer.forEach((d, i) => {
+    const x0 = ml + i * bw + bw * 0.12, w = bw * 0.38;
+    [[g.i_aar[i], "#006390", 0, "I år"], [g.sidste_aar[i], "#34E0A1", w, "Sidste år"]].forEach(([v, f, o, nv]) => {
+      if (v == null) return;
+      s += `<rect x="${x0 + o}" y="${y(v)}" width="${w}" height="${Math.max(0, y(0) - y(v))}" fill="${f}" rx="1.5"><title>${d.slice(8, 10)}/${d.slice(5, 7)} ${nv}: ${dk(v, 1)}</title></rect>`;
+    });
+    if (i % 2 === 0) s += `<text x="${x0 + w}" y="${H - 8}" font-size="11" text-anchor="middle" fill="#6b7380">${d.slice(8, 10)}/${d.slice(5, 7)}</text>`;
+  });
+  s += `<text x="12" y="${(H - mb) / 2}" font-size="12" fill="#6b7380" transform="rotate(-90 12 ${(H - mb) / 2})" text-anchor="middle">${esc(g.titel)}</text></svg>`;
+  return `<div class="graf"><div class="legende"><span><i style="background:#006390"></i>I år</span><span><i style="background:#34E0A1"></i>Sidste år</span></div>${s}</div>
+          <p class="lille">${esc(g.note || "")}</p>`;
+}
+
+async function vis() {
+  const boks = document.getElementById("kort");
+  if (!KODE || !NOEGLE) { boks.innerHTML = `<p class="fejl">Linket er ikke helt. Åbn det igen fra mailen (hele linket skal med).</p>`; return; }
+  let r;
+  try { r = await rpc("ea_hent", { p_kode: KODE }); }
+  catch (e) { boks.innerHTML = `<p class="fejl">Kunne ikke hente alarmen (${esc(e.message)}). Prøv igen om lidt.</p>`; return; }
+  if (!r) { boks.innerHTML = `<p>Alarmen er ikke længere åben – den er behandlet eller udløbet. Se status i Energianalyse.</p>`; return; }
+  let a;
+  try { a = await dekrypter(r.data, r.iv); }
+  catch (e) { boks.innerHTML = `<p class="fejl">Linket passer ikke til alarmen (nøglen mangler eller er ændret).</p>`; return; }
+  document.title = `${a.titel} – ${a.lokation}`;
+  const kom = [];
+  for (const k of r.kommentarer || []) {
+    let d = {};
+    try { if (k.data) d = await dekrypter(k.data, k.iv); } catch (e) { d = { note: "(kan ikke læses)" }; }
+    kom.push(`<div class="kom"><span class="hvem">${esc(d.navn || "Ukendt")}</span> <span class="lille">${tid(k.tid)}</span>
+      ${k.status ? `<span class="status"> · ${esc(k.status)}</span>` : ""}<div>${esc(d.note || "")}</div></div>`);
+  }
+  const alvor = (a.alvor || "middel").toLowerCase();
+  boks.innerHTML = `
+    <div class="hoved"><h1>${esc(a.titel)}</h1>
+      <span class="chip ${alvor === "høj" ? "hoej" : alvor === "lav" ? "lav" : ""}">${esc(alvor)}</span>
+      ${a.kr_aar ? `<span class="chip">≈ ${dk(Math.round(a.kr_aar / 100) * 100)} kr./år</span>` : ""}</div>
+    <div class="meta"><b>${esc(a.kunde)}</b> · ${esc(a.lokation)} · ${esc((a.oprettet || "").replace("T", " "))} · ${esc(a.status)}
+      · set ${esc(a.gange)} ${a.gange == 1 ? "gang" : "gange"}${a.sidst_set ? ", senest " + esc(a.sidst_set.replace("T", " ")) : ""} · sag ${esc(a.sag)}</div>
+    <div class="tekst">${esc(a.tekst)}</div>
+    ${graf(a.graf)}
+    ${a.kr_aar && a.kr_note ? `<p class="lille">Beløb: ${esc(a.kr_note)}</p>` : ""}
+    <div class="knapper">${a.ds ? `<a class="knap" href="${esc(a.ds)}" target="_blank" rel="noopener">Åbn i DS</a>` : ""}</div>
+    ${a.note ? `<section><h2>Note i Energianalyse</h2><div class="tekst">${esc(a.note)}</div></section>` : ""}
+    <section><h2>Kommentarer fra mail</h2>${kom.join("") || `<p class="lille">Ingen endnu.</p>`}</section>
+    <section><h2>Skriv kommentar</h2>
+      <div class="raekke">
+        <div><label for="navn">Dit navn</label><input id="navn" value="${esc(NAVN0)}"></div>
+        <div><label for="status">Status</label><select id="status">
+          <option value="">Uændret</option><option>Under behandling</option><option>Behandlet</option><option>Forkert alarm</option></select></div>
+      </div>
+      <label for="note">Hvad er set / gjort?</label><textarea id="note" placeholder="Fx: Ventilation kørte i døgndrift efter service – rettet i CTS 04/12."></textarea>
+      <div class="knapper"><button class="primaer" id="send">Send til Energianalyse</button><span id="svar"></span></div>
+      <p class="lille">Kommentaren krypteres i din browser og kommer ind på sagen i Energianalyse inden for en time.</p>
+    </section>`;
+  document.getElementById("send").onclick = send;
+}
+
+async function send() {
+  const knap = document.getElementById("send"), svar = document.getElementById("svar");
+  const navn = document.getElementById("navn").value.trim(), note = document.getElementById("note").value.trim();
+  const status = document.getElementById("status").value || null;
+  if (!note && !status) { svar.innerHTML = `<span class="fejl">Skriv en kommentar eller vælg en status.</span>`; return; }
+  knap.disabled = true; svar.textContent = "Sender …";
+  try {
+    const { data, iv } = await krypter({ navn, note });
+    const ok = await rpc("ea_kommenter", { p_kode: KODE, p_t: T, p_status: status, p_data: data, p_iv: iv });
+    if (!ok) throw new Error("afvist");
+    svar.innerHTML = `<span class="ok">Sendt. Tak!</span>`;
+    setTimeout(vis, 900);
+  } catch (e) {
+    svar.innerHTML = `<span class="fejl">Kunne ikke sende (${esc(e.message)}). Prøv igen.</span>`;
+    knap.disabled = false;
+  }
+}
+vis();
+</script>
+</body>
+</html>
